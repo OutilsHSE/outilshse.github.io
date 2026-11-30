@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="origin">
+<meta name="robots" content="noindex">
+<title>Outils HSE — nouvelle adresse</title>
+<style>
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:34em;margin:3em auto;padding:0 1em;color:#1d2a36;line-height:1.5;background:#fff}
+  h1{font-size:1.25em;margin-bottom:.4em}
+  button{font:inherit;padding:.55em 1.1em;margin:.8em .4em 0 0;border-radius:6px;border:1px solid #1F6FB2;background:#1F6FB2;color:#fff;cursor:pointer}
+  button.secondaire{background:#fff;color:#1F6FB2}
+</style>
+</head>
+<body>
+<h1 id="titre">Les outils HSE CDES ont changé d'adresse</h1>
+<p id="message">Redirection en cours…</p>
+<div id="boutons"></div>
+<noscript><p>Activez JavaScript pour être redirigé automatiquement vers la nouvelle adresse des outils HSE CDES.</p></noscript>
+<script>
+/* Page de redirection de https://outilshse.github.io (dépôt « outilshse.github.io »).
+   GitHub Pages l'affiche pour toute adresse qu'aucun dépôt ne sert. Le jour de la bascule, la même page
+   remplace aussi le contenu de chaque dépôt d'outil CDES (index.html et 404.html, voir basculer.js) :
+   elle reçoit donc tous les anciens liens. Les outils « à part » (projets personnels de Justin, sans lien
+   avec CDES) ont quitté ce compte : leurs anciens liens affichent « page introuvable », leurs données
+   restent sur l'appareil.
+   Avant la bascule (TRANSFERT = false), elle ne fait qu'ouvrir la nouvelle adresse des outils qui ne
+   sont plus servis ici (Permis, Quiz) : rien n'est transféré ni effacé, les autres outils marchent encore ici.
+   Le jour de la bascule (TRANSFERT = true) :
+   1. Elle trouve l'outil CDES demandé et l'ouvre à sa nouvelle adresse (même chemin, même ?…, même #…).
+   2. Si l'appareil garde des données CDES (réglages, brouillons, photos, envois en attente), elle les
+      chiffre, les dépose sur le nouveau site et l'ouvre ; la page /__migration/ du nouveau site les
+      range puis revient ici.
+   3. Au retour, elle efface d'ici ce qui a été transféré, puis ouvre l'outil demandé.
+   Les données des outils à part, qui restent à cette adresse, ne sont jamais envoyées ni effacées. */
+
+/* ===== À RÉGLER AVANT LA BASCULE : adresse définitive des outils HSE, dossier compris, sans / final,
+   par exemple 'https://outils.cdes.pro/hse' ===== */
+const CIBLE = 'https://outils.cdes.pro/hse';
+/* ===== false avant la bascule : redirection seule, rien n'est transféré ni effacé (les outils encore servis
+   ici gardent leurs données). basculer.js le passe à true le jour de la bascule. ===== */
+const TRANSFERT = false;
+
+const OUTILS_CDES = ['IntranetHSE', 'FicheAccueilSecurite', 'FORMATIONS-AUTORISATIONS-DE-CONDUITE', 'AnalyseAccident',
+  'ObservationsHSE', 'VMS', 'Vigiminutes', 'SUIVI-DES-QHP', 'Pr-t-mat-riel-CDES', 'Plan-de-pr-vention-CDES',
+  'Permis', 'QuizSecurite', 'VisiteTerrainBE'];
+/* Outils à part : projets personnels de Justin, sans lien avec CDES. Ils restent ici, sans redirection. */
+const OUTILS_A_PART = ['Analyse-SD-CM3', 'Fiche-Analyse-AT-CM3', 'Reporting-CM3',
+  'Planning-HSE', 'AnalyseSituationDangereuse', 'ChasseAuxRisques'];
+/* Stockage local : tout part vers le site CDES, sauf les clés des outils à part (liste ci-dessous, toute clé
+   contenant « cm3 », commençant par « planning_hse_ » ou « car_ »). « analyse-accident-v1 » sert à
+   AnalyseAccident (CDES) mais aussi à AnalyseSituationDangereuse et Fiche-Analyse-AT-CM3 : elle est copiée vers
+   le site CDES et gardée ici. Les clés page1Content… servent à la fiche d'accueil (CDES) et à
+   AnalyseSituationDangereuse : copiées, jamais effacées. */
+const CLES_A_PART = ['analyse-sd-cm3-v1', 'cm3-reporting-hse-v4', 'jarvis_actif', 'analyse', 'nature', 'HIPO'];
+const CLES_PARTAGEES = ['analyse-accident-v1'];
+/* Après le transfert, seules les clés connues des outils CDES sont effacées d'ici (inventaire du 24/11/2026),
+   et seulement si elles n'ont pas changé depuis l'envoi. Une clé inconnue est copiée mais gardée : cette page
+   reste en ligne pour toujours, et une future clé d'un outil à part ne doit jamais être effacée. */
+const CLES_CDES = /^(ihse_|hse_|rep_|rhse_|crhse_|qhp_|pdp_|vms_|vigi_|aa_|reg_|visitebe_|cdes[._:])|^(Nom|page|posteTravail|activiteCollaborateur|quizzResultat|registreEmpreinte|ficheAccueilVersion)$/;
+/* Bases IndexedDB des outils CDES (photos, PDF) : copiées vers le nouveau site et gardées ici en sauvegarde
+   (les effacer perdrait ce qu'un ancien onglet resté ouvert y écrirait encore). Un outil CDES qui en
+   ajouterait une avant la bascule doit être ajouté ici. */
+const BASES = { crhse_photos: 'photos des CR HSE', 'cdes-pret-photos': 'photos des prêts de matériel',
+  pdp_annexes: 'annexes des plans de prévention', qhp_pdf: 'PDF des QHP',
+  visitebe: 'données des visites terrain BE' };
+const BASES_CACHE = ['ihse_images'];          // simple cache de l'intranet : effacé, pas transféré
+const CACHES_CDES = /^(ihse|crhse|visitebe)-/;   // caches des applis installées CDES (Intranet, CR HSE, Visite terrain BE)
+const MARQUE = '__migration', EN_COURS = '__migration_en_cours';
+const MORCEAU = 20 * 1024 * 1024;             // taille maximale d'un dépôt sur le nouveau site
+/* Volume maximal de photos et PDF transférés : le transfert passe par la mémoire du navigateur (environ 5 fois
+   ce volume). Une base qui ne tient pas dans ce budget reste ici, et l'utilisateur est prévenu. */
+const BUDGET = ((navigator.deviceMemory || 2) >= 4 ? 192 : 96) * 1024 * 1024;
+
+const $ = id => document.getElementById(id);
+const estAPart = cle => CLES_A_PART.includes(cle) || /cm3|^planning_hse_|^car_/i.test(cle);
+const aEnvoyer = cle => cle !== MARQUE && cle !== EN_COURS && !estAPart(cle);
+const aEffacer = cle => aEnvoyer(cle) && !CLES_PARTAGEES.includes(cle) && CLES_CDES.test(cle);
+/* N'envoie vers le nouveau site que des adresses d'outils CDES : jamais sa page d'import (/__migration/).
+   Sinon, un lien piégé passant par ici franchirait le contrôle de provenance de cette page. */
+function versOutil(adresse) {
+  let chemin = adresse.split(/[?#]/)[0];
+  try { chemin = decodeURIComponent(chemin); } catch (e) {}
+  const sur = adresse[0] === '/' && adresse[1] !== '/' && OUTILS_CDES.includes(chemin.split('/')[1] || '')
+    && !/(^|\/)\.\.?(\/|$)/.test(chemin);
+  return sur ? adresse : '/IntranetHSE/';
+}
+const dejaFait = () => { try { return !!JSON.parse(localStorage.getItem(MARQUE) || '{}').cdes; } catch (e) { return false; } };
+const marquer = () => { try { localStorage.setItem(MARQUE, JSON.stringify({ cdes: new Date().toISOString() })); } catch (e) {} };
+const aller = url => location.replace(url);
+const outilDe = url => { try { return decodeURIComponent(new URL(url).pathname.split('/')[1] || ''); } catch (e) { return ''; } };
+
+/* ---------- Lecture des données de l'appareil ---------- */
+const b64 = buf => {
+  const o = new Uint8Array(buf); let s = '';
+  for (let i = 0; i < o.length; i += 0x8000) s += String.fromCharCode.apply(null, o.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const b64url = buf => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const empreinte = async texte => b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texte))).slice(0, 22);
+/* Valeurs d'IndexedDB → JSON, sans rien perdre (fichiers, dates, tableaux binaires…) */
+async function versJson(v) {
+  if (v === undefined) return { $u: 1 };
+  if (typeof v === 'number' && !isFinite(v)) return { $n: String(v) };
+  if (v === null || typeof v !== 'object') return v;
+  if (v instanceof Blob) return { $blob: b64(await new Response(v).arrayBuffer()), type: v.type, nom: v.name, modif: v.lastModified };
+  if (v instanceof ArrayBuffer) return { $ab: b64(v) };
+  if (ArrayBuffer.isView(v)) return { $vue: v.constructor.name, b: b64(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)) };
+  if (v instanceof Date) return { $date: v.getTime() };
+  if (v instanceof Map) return { $map: await Promise.all([...v].map(async ([k, x]) => [await versJson(k), await versJson(x)])) };
+  if (v instanceof Set) return { $set: await Promise.all([...v].map(versJson)) };
+  if (Array.isArray(v)) return Promise.all(v.map(versJson));
+  const o = {};
+  for (const k of Object.keys(v)) o[k] = await versJson(v[k]);
+  return { $o: o };
+}
+/* Volume d'une valeur (fichiers, octets, texte), mesuré sans lire les fichiers */
+function poids(v) {
+  if (typeof v === 'string') return v.length;
+  if (v === null || typeof v !== 'object') return 0;
+  if (v instanceof Blob) return v.size;
+  if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) return v.byteLength;
+  let n = 0;
+  for (const x of v instanceof Map ? [...v].flat() : (v instanceof Set || Array.isArray(v)) ? v : Object.values(v)) n += poids(x);
+  return n;
+}
+/* Ouvre une base seulement si elle existe (sinon, n'en crée pas une vide) */
+function ouvrirExistante(nom) {
+  return new Promise(ok => {
+    let nouvelle = false;
+    const r = indexedDB.open(nom);
+    r.onupgradeneeded = () => { nouvelle = true; r.transaction.abort(); };
+    r.onsuccess = () => { if (nouvelle) { r.result.close(); ok(null); } else ok(r.result); };
+    r.onerror = () => ok(null);
+    r.onblocked = () => ok(null);
+  });
+}
+async function lireBase(nom) {
+  const db = await ouvrirExistante(nom);
+  if (!db) return null;
+  const magasins = [];
+  try {
+    for (const m of Array.from(db.objectStoreNames)) {
+      const s = db.transaction(m, 'readonly').objectStore(m);
+      const info = { nom: m, keyPath: s.keyPath, autoIncrement: s.autoIncrement, lignes: [],
+        index: Array.from(s.indexNames).map(i => { const x = s.index(i); return { nom: i, keyPath: x.keyPath, unique: x.unique, multiEntry: x.multiEntry }; }) };
+      await new Promise((ok, ko) => {
+        const c = s.openCursor();
+        c.onsuccess = () => { const cur = c.result; if (cur) { info.lignes.push([cur.primaryKey, cur.value]); cur.continue(); } else ok(); };
+        c.onerror = () => ko(c.error);
+      });
+      magasins.push(info);
+    }
+  } finally { db.close(); }
+  if (!magasins.some(m => m.lignes.length)) return null;
+  return { nom, version: db.version, magasins, poids: magasins.reduce((n, m) => n + poids(m.lignes.map(l => l[1])), 0) };
+}
+async function enJson(base) {
+  for (const m of base.magasins) m.lignes = await Promise.all(m.lignes.map(async ([k, v]) => [await versJson(k), await versJson(v)]));
+  return { nom: base.nom, version: base.version, magasins: base.magasins };
+}
+async function collecter() {
+  const paquet = { v: 1, site: 'cdes', de: location.origin, le: new Date().toISOString(), localStorage: {}, indexedDB: [] };
+  const empreintes = {}, restees = [];   // empreintes : pour n'effacer que ce qui n'a pas changé depuis l'envoi
+  for (const cle of Object.keys(localStorage)) {
+    if (!aEnvoyer(cle)) continue;
+    const v = localStorage.getItem(cle);
+    paquet.localStorage[cle] = v;
+    if (aEffacer(cle)) empreintes[cle] = await empreinte(v);
+  }
+  let volume = 0;
+  for (const nom of Object.keys(BASES)) {
+    try {
+      const base = await lireBase(nom);
+      if (!base) continue;
+      if (volume + base.poids > BUDGET) { restees.push(nom); continue; }   // trop volumineuse : reste ici
+      volume += base.poids;
+      paquet.indexedDB.push(await enJson(base));
+    } catch (e) { restees.push(nom); }   // base abîmée : le reste part quand même
+  }
+  return { paquet, empreintes, restees };
+}
+
+/* ---------- Effacement, une fois le transfert confirmé ---------- */
+function effacerBase(nom) {
+  return new Promise(ok => { const r = indexedDB.deleteDatabase(nom); r.onsuccess = r.onerror = r.onblocked = () => ok(); });
+}
+/* N'efface que les clés CDES transférées, inchangées depuis l'envoi, et que le nouveau site n'avait pas
+   déjà avec une autre valeur (« differents ») : dans tous les autres cas, la version d'ici est gardée. */
+async function nettoyer(empreintes, differents) {
+  const garder = new Set(differents || []);
+  for (const [cle, emp] of Object.entries(empreintes || {})) {
+    const v = localStorage.getItem(cle);
+    if (v !== null && !garder.has('ls:' + cle) && await empreinte(v) === emp) localStorage.removeItem(cle);
+  }
+  for (const nom of BASES_CACHE) await effacerBase(nom);
+  try { for (const k of await caches.keys()) if (CACHES_CDES.test(k)) await caches.delete(k); } catch (e) {}
+  try { for (const r of await navigator.serviceWorker.getRegistrations()) if (OUTILS_CDES.includes(outilDe(r.scope))) await r.unregister(); } catch (e) {}
+}
+
+/* ---------- Transfert ---------- */
+async function chiffrer(paquet) {
+  const cle = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const chiffre = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cle, new TextEncoder().encode(JSON.stringify(paquet))));
+  const octets = new Uint8Array(12 + chiffre.length);
+  octets.set(iv); octets.set(chiffre, 12);
+  return { octets, cle: b64url(await crypto.subtle.exportKey('raw', cle)) };
+}
+async function deposer(octets) {
+  const ids = [];
+  for (let i = 0; i < octets.length; i += MORCEAU) {
+    const r = await fetch(CIBLE + '/__migration/depot', { method: 'POST', body: octets.subarray(i, i + MORCEAU) });
+    if (!r.ok) throw new Error('le nouveau site a répondu ' + r.status);
+    ids.push((await r.json()).id);
+  }
+  return ids;
+}
+function echec(reste, erreur) {
+  $('message').textContent = 'Le transfert de vos données (réglages, brouillons, photos) vers la nouvelle adresse n\'a pas abouti. ' +
+    'Elles restent sur cet appareil. (' + ((erreur && erreur.message) || 'erreur inconnue') + ')';
+  const b1 = document.createElement('button'); b1.textContent = 'Réessayer'; b1.onclick = () => location.reload();
+  const b2 = document.createElement('button'); b2.className = 'secondaire'; b2.textContent = 'Continuer sans mes données';
+  b2.onclick = () => aller(CIBLE + reste);
+  $('boutons').append(b1, b2);
+}
+function prevenir(restees, reste) {
+  $('titre').textContent = 'Transfert terminé';
+  $('message').textContent = 'Vos données ont été transférées, sauf : ' + restees.map(n => BASES[n] || n).join(', ') +
+    '. Trop volumineuses ou illisibles pour un transfert automatique, elles restent sur cet appareil, à l\'ancienne ' +
+    'adresse : rien n\'est perdu. Si vous en avez besoin sur le nouveau site, contactez le service HSE.';
+  const b = document.createElement('button'); b.textContent = 'Continuer vers les outils HSE'; b.onclick = () => aller(CIBLE + reste);
+  $('boutons').append(b);
+}
+
+(async () => {
+  if (!/^https?:$/.test(location.protocol)) return;          // aperçu local du fichier : ne rien faire
+  const morceaux = location.pathname.split('/');
+  let premier = morceaux[1] || '';
+  try { premier = decodeURIComponent(premier); } catch (e) {}
+  const suite = morceaux.slice(2).join('/');
+
+  /* Outils à part : ils restent ici. Seule une faute de majuscules est corrigée. */
+  const aPart = OUTILS_A_PART.find(o => o.toLowerCase() === premier.toLowerCase());
+  if (aPart) {
+    if (aPart !== premier) return aller('/' + aPart + '/' + suite + location.search + location.hash);
+    $('titre').textContent = 'Page introuvable';
+    $('message').textContent = 'Cette page de l\'outil ' + aPart + ' n\'existe pas. Vérifiez le lien.';
+    return;
+  }
+  /* Publiée sans l'adresse définitive, la page n'envoie rien nulle part (l'adresse provisoire pourrait être prise par un tiers). */
+  if (/A-REMPLIR/.test(CIBLE)) {
+    $('message').textContent = 'Cette page n\'est pas encore configurée. Réessayez plus tard ou contactez le service HSE.';
+    return;
+  }
+
+  /* Retour du nouveau site après le transfert : on efface ce qui a été transféré, puis on ouvre l'outil */
+  if (location.pathname === '/__migration-ok') {
+    const p = new URLSearchParams(location.hash.slice(1));
+    const reste = versOutil(p.get('r') || '/IntranetHSE/');
+    let differents = [];
+    try { differents = JSON.parse(p.get('g') || '[]'); } catch (e) {}
+    let enCours = null;
+    try { enCours = JSON.parse(sessionStorage.getItem(EN_COURS) || 'null'); } catch (e) {}
+    if (enCours && enCours.jeton && enCours.jeton === p.get('j')) {
+      try { sessionStorage.removeItem(EN_COURS); } catch (e) {}
+      await nettoyer(enCours.empreintes, Array.isArray(differents) ? differents : []);
+      marquer();
+      if ((enCours.restees || []).length) return prevenir(enCours.restees, reste);
+    }
+    return aller(CIBLE + reste);
+  }
+
+  /* Outil CDES → même chemin sur le nouveau site ; adresse inconnue → l'intranet, sans reprendre ?… ni #… */
+  let chemin = null;
+  if (premier === 'cdes-hse') chemin = '/FORMATIONS-AUTORISATIONS-DE-CONDUITE/' + suite;    // ancien emplacement des fiches de formation
+  else if (premier.toLowerCase() === 'reporting-hse') chemin = '/IntranetHSE/hse.html';  // le Reporting est dans l'intranet
+  else {
+    const outil = OUTILS_CDES.find(o => o.toLowerCase() === premier.toLowerCase());
+    if (outil) chemin = '/' + outil + '/' + suite;
+  }
+  const reste = chemin ? versOutil(chemin + location.search + location.hash) : '/IntranetHSE/';
+  if (!TRANSFERT) return aller(CIBLE + reste);   // avant la bascule : on ouvre seulement la nouvelle adresse
+  try { localStorage.getItem(MARQUE); sessionStorage.getItem(EN_COURS); } catch (e) { return aller(CIBLE + reste); }   // stockage bloqué : rien à transférer
+  try {
+    if (dejaFait()) return aller(CIBLE + reste);
+    const { paquet, empreintes, restees } = await collecter();
+    if (!Object.keys(paquet.localStorage).length && !paquet.indexedDB.length) {
+      await nettoyer({}, []);
+      marquer();
+      return restees.length ? prevenir(restees, reste) : aller(CIBLE + reste);
+    }
+    $('message').textContent = 'Transfert de vos données (réglages, brouillons, photos) vers la nouvelle adresse… Ne fermez pas la page.';
+    const { octets, cle } = await chiffrer(paquet);
+    const ids = await deposer(octets);
+    const jeton = b64url(crypto.getRandomValues(new Uint8Array(18)));
+    /* Jeton gardé dans l'onglet (sessionStorage) : il marche même si le stockage local est plein, et deux
+       onglets qui transfèrent en même temps ne s'écrasent pas leurs jetons. */
+    sessionStorage.setItem(EN_COURS, JSON.stringify({ jeton, empreintes, restees }));
+    aller(CIBLE + '/__migration/#' + new URLSearchParams({ id: ids.join(','), k: cle, j: jeton, r: reste }));
+  } catch (e) {
+    echec(reste, e);
+  }
+})();
+</script>
+</body>
+</html>
